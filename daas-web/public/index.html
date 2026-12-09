@@ -1,37 +1,123 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light"><title>DaaS Agent · 业务工作台</title>
-  <link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/styles.css">
-  <script type="module" src="/app.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>DaaS Agent · 智能助手</title>
+  <link rel="icon" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <div id="shade" hidden></div>
-  <aside id="sidebar">
-    <a class="brand" href="/" aria-label="DaaS Agent 首页"><span class="brand-mark">D</span><span>DaaS <em>Agent</em></span></a>
-    <button id="new-chat" class="new-chat"><span class="plus">＋</span> 新建对话 <span class="shortcut">↗</span></button>
-    <label class="search"><span aria-hidden="true">⌕</span><input id="search" placeholder="搜索对话" aria-label="搜索历史对话"></label>
-    <label class="section-label" for="space">业务空间</label><select id="space" aria-label="业务空间"></select>
-    <div class="section-label recent-label">最近对话 <span id="history-count">0</span></div>
-    <nav id="history" aria-label="对话历史"><p class="muted">开始一个问题，对话会保存在这里。</p></nav>
-    <footer class="profile"><span class="avatar" id="avatar">D</span><div><strong id="user-name">正在连接</strong><small id="profile-note">DaaS 业务工作台</small></div><span class="online"></span></footer>
-  </aside>
-  <main>
-    <header class="topbar"><div class="top-left"><button id="toggle-sidebar" class="icon-button" aria-label="切换侧边栏">☰</button><strong>DaaS Agent</strong><span class="chevron">⌄</span><span id="environment" class="badge" hidden>演示环境</span></div>
-      <div id="mode-switch" class="segmented" role="group" aria-label="工作模式"><button data-mode="developer">API 开发</button><button data-mode="analyst" class="selected">数据分析</button></div>
-    </header>
-    <nav class="tabs" aria-label="内容视图"><button data-tab="chat" class="active">对话</button><button data-tab="work">工作台 <span id="artifact-count">0</span></button></nav>
-    <section id="chat-panel">
-      <div id="welcome"><div class="spark" aria-hidden="true">✳</div><p class="eyebrow">你的业务，从一个问题开始</p><h1 id="welcome-title">今天想了解哪些数据？</h1><p class="welcome-sub" id="welcome-sub">从查找 API 到分析结果，让 DaaS 帮你完成下一步。</p>
-        <div class="suggestions" id="suggestions"></div><p class="safety-note"><span>▣</span> 仅使用管理员提供的能力，在你的权限范围内工作</p>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 2L14.6 8.4L21 11L14.6 13.6L12 20L9.4 13.6L3 11L9.4 8.4L12 2Z"/></svg>
       </div>
-      <div id="messages" aria-live="polite" aria-label="对话内容"></div>
-      <div id="running" hidden><span class="spinner"></span><span id="running-label">DaaS 正在处理任务…</span></div>
+      <div class="brand-meta">
+        <div class="brand-row">
+          <strong>DaaS 助手</strong>
+          <span id="environment" class="badge" hidden>演示</span>
+        </div>
+        <small id="user-info">正在验证登录态…</small>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <div class="space-pill" id="space-pill" title="当前业务空间（自动与 DaaS 主站 Cookie 同步，不可手动切换）">
+        <span class="space-dot"></span>
+        <span id="space-label" class="space-label">同步空间中…</span>
+      </div>
+      <button id="toggle-history" class="icon-btn" type="button" title="查看历史会话" aria-label="历史会话">
+        <svg viewBox="0 0 24 24"><path d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="new-chat" class="icon-btn accent-btn" type="button" title="开启新对话">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span>新对话</span>
+      </button>
+      <button id="wide-drawer" class="icon-btn embed-only" type="button" title="切换宽屏视图" hidden aria-label="切换宽屏">
+        <svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="close-drawer" class="icon-btn embed-only" type="button" title="收起侧边窗" hidden aria-label="收起侧边窗">
+        <svg viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="context-bar" class="context-bar" hidden>
+    <span class="ctx-pulse"></span>
+    <span id="context-text" class="ctx-text"></span>
+    <button id="dismiss-context" class="ctx-close" type="button" title="本轮不附带页面上下文" aria-label="关闭上下文">×</button>
+  </div>
+
+  <aside id="history-drawer" class="history-drawer" hidden>
+    <div class="drawer-head">
+      <strong>历史对话 <span id="history-count" class="count-pill">0</span></strong>
+      <button id="close-history" class="text-btn" type="button">返回对话</button>
+    </div>
+    <div class="search-box">
+      <svg viewBox="0 0 24 24"><path d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      <input id="search" placeholder="搜索当前空间的历史记录…" aria-label="搜索历史对话">
+    </div>
+    <nav id="history" aria-label="对话历史"></nav>
+  </aside>
+
+  <main id="chat-panel">
+    <section id="welcome">
+      <div class="hero-orb" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 2L14.6 8.4L21 11L14.6 13.6L12 20L9.4 13.6L3 11L9.4 8.4L12 2Z"/></svg>
+      </div>
+      <h1>你好，有什么可以帮你？</h1>
+      <p class="welcome-sub">自动继承你在 DaaS 平台的当前账号与空间权限，随时协助<strong>排障诊断、规范答疑、开发 API 与查看运营数据</strong>。</p>
+      <div class="suggestions" id="suggestions"></div>
     </section>
-    <section id="work-panel" hidden><div class="work-heading"><div><p class="eyebrow">DAAS WORKSPACE</p><h1>让结果，看得见</h1></div><span class="pill">数据 · 图表 · 报告</span></div><div id="approvals"></div><div id="artifacts"></div><div id="results"></div><div id="empty-work" class="empty-state"><span>▤</span><h2>成果会出现在这里</h2><p>查询结果、操作确认和生成的报告，都会保留在当前对话的工作台。</p></div></section>
-    <div class="composer-wrap"><form id="composer"><textarea id="prompt" rows="2" maxlength="12000" placeholder="向 DaaS 描述你的任务…" aria-label="发送消息"></textarea><div class="composer-bottom"><span id="mode-note">数据分析 · 受控工具</span><button id="send" type="submit" aria-label="发送消息">↑</button><button id="stop" type="button" aria-label="停止任务" hidden>■</button></div></form><p id="footnote">DaaS 在授权范围内执行任务，重要操作需要你的确认。</p></div>
+
+    <div id="messages" aria-live="polite" aria-label="对话内容"></div>
+
+    <div id="streaming-box" class="message assistant" hidden>
+      <div class="message-meta">
+        <span class="assistant-avatar">
+          <svg viewBox="0 0 24 24"><path d="M12 2L14.6 8.4L21 11L14.6 13.6L12 20L9.4 13.6L3 11L9.4 8.4L12 2Z"/></svg>
+        </span>
+        <span class="assistant-name">DaaS 助手</span>
+        <span class="live-tag">正在输出…</span>
+      </div>
+      <div id="streaming-bubble" class="bubble"></div>
+    </div>
+
+    <div id="running" hidden>
+      <span class="spinner"></span>
+      <span id="running-label">正在思考与调用工具…</span>
+    </div>
+
+    <div id="inline-cards">
+      <div id="approvals"></div>
+      <div id="artifacts"></div>
+      <div id="results"></div>
+    </div>
   </main>
+
+  <footer class="composer-wrap">
+    <form id="composer">
+      <textarea id="prompt" rows="2" maxlength="12000" placeholder="描述报错现象 / 输入 TraceId / 询问平台操作或数据统计…" aria-label="发送消息"></textarea>
+      <div class="composer-bottom">
+        <div class="composer-meta">
+          <span class="shield-dot"></span>
+          <span id="kb-note">当前用户权限隔离</span>
+        </div>
+        <div class="send-group">
+          <span class="key-hint">Enter 发送</span>
+          <button id="stop" type="button" hidden>停止生成</button>
+          <button id="send" type="submit" aria-label="发送消息">
+            <span>发送</span>
+            <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+    </form>
+  </footer>
+
   <div id="toast" role="alert" hidden></div>
 </body>
 </html>

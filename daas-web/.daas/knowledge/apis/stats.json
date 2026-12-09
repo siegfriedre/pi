@@ -1,0 +1,47 @@
+{
+  "module": "stats",
+  "title": "业务空间运营统计",
+  "description": "用于查询当前业务空间的日调用量、调用成功率、P95 延迟趋势以及热门与慢查询 API 排行",
+  "apis": [
+    {
+      "id": "stats.overview.daily",
+      "version": "1",
+      "title": "查询空间按日运营统计趋势",
+      "description": "查询当前空间近期每日总调用量（calls）、成功率（successRate）、P95 耗时（p95Ms）等时间序列数据",
+      "method": "GET",
+      "path": "/api/v1/stats/daily",
+      "effect": "read",
+      "requiresSpaceHeader": true,
+      "params": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "days": { "type": "integer", "minimum": 1, "maximum": 30 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "limits": {
+        "timeoutMs": 15000,
+        "maxBytes": 524288,
+        "maxRowsForModel": 30
+      }
+    },
+    {
+      "id": "stats.api.ranking",
+      "version": "1",
+      "title": "查询空间热门与慢查询 API 排行",
+      "description": "返回当前业务空间调用量最高及慢查询/报错次数最多的 Top API 统计列表",
+      "method": "GET",
+      "path": "/api/v1/stats/top-apis",
+      "effect": "read",
+      "requiresSpaceHeader": true,
+      "params": {},
+      "limits": {
+        "timeoutMs": 15000,
+        "maxBytes": 262144,
+        "maxRowsForModel": 20
+      }
+    }
+  ]
+}

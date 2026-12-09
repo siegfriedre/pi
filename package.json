@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "tsx --tsconfig daas-web/tsconfig.json daas-web/server/main.ts",
+    "mock": "tsx --tsconfig daas-web/tsconfig.json daas-web/server/main.ts --mock-platform",
     "demo": "node --experimental-strip-types daas-web/server/main.ts --demo",
     "test": "node --experimental-strip-types --test daas-web/test/*.test.ts",
     "check": "node scripts/check-project.mjs && tsc --noEmit -p daas-web/tsconfig.json",

@@ -2,8 +2,8 @@ import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
 import { AppError } from './safety.ts';
-import type { Mode } from './types.ts';
 
+export type LegacyMode = 'developer' | 'analyst';
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type ThinkingLevel = typeof THINKING_LEVELS[number];
 export interface ModelDefinition {
@@ -12,6 +12,7 @@ export interface ModelDefinition {
   cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
   thinkingLevelMap?: Partial<Record<ThinkingLevel, string | null>>;
   samplingParams?: Record<string, unknown>;
+  extraBody?: Record<string, unknown>;
   compat: Record<string, unknown>;
 }
 export interface ResolvedModel {
@@ -21,7 +22,11 @@ export interface ResolvedModel {
   headers: Record<string, string | null>;
   thinkingLevel: ThinkingLevel;
 }
-export type ModelProfiles = Record<Mode, ResolvedModel>;
+export interface ModelProfiles {
+  default: ResolvedModel;
+  developer: ResolvedModel;
+  analyst: ResolvedModel;
+}
 type ObjectValue = Record<string, unknown>;
 const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -163,6 +168,18 @@ function sampling(value: unknown, field: string): ObjectValue | undefined {
   }
   return structuredClone(obj);
 }
+function extraBodyConfig(value: unknown, field: string): ObjectValue | undefined {
+  if (value === undefined) return undefined;
+  const obj = record(value, field);
+  // Protect core agent loop protocol fields while allowing arbitrary vLLM / internal gateway body fields.
+  const forbidden = new Set(['model', 'messages', 'tools', 'tool_choice', 'functions', 'function_call', 'stream', 'stream_options']);
+  if (Object.keys(obj).some(k => forbidden.has(k))) {
+    fail(field, 'extraBody 不能覆盖 model/messages/tools/stream 等核心协议字段。');
+  }
+  safeJson(obj, field);
+  return structuredClone(obj);
+}
+
 function thinkingMap(value: unknown, field: string): ModelDefinition['thinkingLevelMap'] {
   if (value === undefined) return undefined;
   const obj = record(value, field); keys(obj, THINKING_LEVELS, field);
@@ -183,17 +200,18 @@ export function parseModelProfiles(document: unknown, settings: ObjectValue, env
   const catalog: Omit<ResolvedModel, 'thinkingLevel'>[] = [];
   for (const [providerIndex, [provider, raw]] of providerList.entries()) {
     const loc = `providers[${providerIndex}]`; text(provider, loc, 100);
-    const p = record(raw, loc); keys(p, ['baseUrl', 'api', 'apiKey', 'authHeader', 'headers', 'compat', 'models'], loc);
+    const p = record(raw, loc); keys(p, ['baseUrl', 'api', 'apiKey', 'authHeader', 'headers', 'compat', 'extraBody', 'models'], loc);
     const baseUrl = endpoint(p.baseUrl, env, `${loc}.baseUrl`);
     const pHeaders = headers(p.headers, env, `${loc}.headers`);
     const apiKey = p.apiKey === undefined ? '' : resolveConfigValue(p.apiKey, env, `${loc}.apiKey`);
     const automaticAuth = bool(p.authHeader, `${loc}.authHeader`, true);
     const pCompat = compatibility(p.compat, `${loc}.compat`);
+    const pExtraBody = extraBodyConfig(p.extraBody, `${loc}.extraBody`);
     if (!Array.isArray(p.models) || !p.models.length || p.models.length > 128) fail(`${loc}.models`, '需要非空模型列表。');
     const ids = new Set<string>();
     for (const [index, item] of p.models.entries()) {
       const at = `${loc}.models[${index}]`; const m = record(item, at);
-      keys(m, ['id', 'name', 'api', 'baseUrl', 'headers', 'reasoning', 'thinkingLevelMap', 'input', 'contextWindow', 'maxTokens', 'cost', 'compat', 'samplingParams'], at);
+      keys(m, ['id', 'name', 'api', 'baseUrl', 'headers', 'reasoning', 'thinkingLevelMap', 'input', 'contextWindow', 'maxTokens', 'cost', 'compat', 'samplingParams', 'extraBody'], at);
       const modelId = text(m.id, `${at}.id`, 200);
       if (ids.has(modelId)) fail(`${at}.id`, '同一提供方中模型 ID 重复。');
       ids.add(modelId);
@@ -220,6 +238,8 @@ export function parseModelProfiles(document: unknown, settings: ObjectValue, env
       if (Object.hasOwn(effectiveHeaders, 'authorization')) {
         effectiveHeaders.Authorization = effectiveHeaders.authorization; delete effectiveHeaders.authorization;
       }
+      const mExtraBody = extraBodyConfig(m.extraBody, `${at}.extraBody`);
+      const mergedExtraBody = (pExtraBody || mExtraBody) ? { ...pExtraBody, ...mExtraBody } : undefined;
       const model: ModelDefinition = {
         id: modelId, name: m.name === undefined ? modelId : text(m.name, `${at}.name`), api: 'openai-completions', provider,
         baseUrl: m.baseUrl === undefined ? baseUrl : endpoint(m.baseUrl, env, `${at}.baseUrl`),
@@ -228,6 +248,7 @@ export function parseModelProfiles(document: unknown, settings: ObjectValue, env
         compat: { ...pCompat, ...compatibility(m.compat, `${at}.compat`) },
         thinkingLevelMap: thinkingMap(m.thinkingLevelMap, `${at}.thinkingLevelMap`),
         samplingParams: sampling(m.samplingParams, `${at}.samplingParams`),
+        ...(mergedExtraBody ? { extraBody: mergedExtraBody } : {}),
       };
       if (!supportedLevels(model).length) fail(`${at}.thinkingLevelMap`, '至少应支持一种思考级别。');
       catalog.push({ model, apiKey: apiKey || 'daas-header-auth', headers: effectiveHeaders });
@@ -236,8 +257,10 @@ export function parseModelProfiles(document: unknown, settings: ObjectValue, env
   }
   const modeSettings = settings.modeModels === undefined ? {} : record(settings.modeModels, 'settings.modeModels');
   keys(modeSettings, ['developer', 'analyst'], 'settings.modeModels');
-  function select(mode: Mode): ResolvedModel {
-    const selection = modeSettings[mode] === undefined ? {} : record(modeSettings[mode], `settings.modeModels.${mode}`);
+  function select(mode: LegacyMode | 'default'): ResolvedModel {
+    const selection = mode === 'default' || modeSettings[mode] === undefined
+      ? {}
+      : record(modeSettings[mode], `settings.modeModels.${mode}`);
     keys(selection, ['provider', 'model', 'thinkingLevel'], `settings.modeModels.${mode}`);
     if ((selection.provider === undefined) !== (selection.model === undefined)) fail(`settings.modeModels.${mode}`, 'provider 和 model 必须一起设置。');
     if ((settings.defaultProvider === undefined) !== (settings.defaultModel === undefined)) fail('settings', 'defaultProvider 和 defaultModel 必须一起设置。');
@@ -245,14 +268,19 @@ export function parseModelProfiles(document: unknown, settings: ObjectValue, env
     const modelId = selection.model ?? settings.defaultModel;
     if (provider !== undefined) { text(provider, 'settings.provider'); text(modelId, 'settings.model'); }
     const entry = provider === undefined && catalog.length === 1 ? catalog[0] : catalog.find(e => e.model.provider === provider && e.model.id === modelId);
-    if (!entry) fail(`settings.${mode}`, '无法唯一选择模型，请配置有效的 defaultProvider/defaultModel 或模式模型。');
+    if (!entry) fail(`settings.${mode}`, '无法唯一选择模型，请配置有效的 defaultProvider/defaultModel。');
     const available = supportedLevels(entry.model);
     const requested = selection.thinkingLevel ?? settings.defaultThinkingLevel;
     const level = requested ?? (entry.model.reasoning && available.includes('medium') ? 'medium' : available[0]);
     if (!THINKING_LEVELS.includes(level as ThinkingLevel) || !available.includes(level as ThinkingLevel)) fail(`settings.${mode}.thinkingLevel`, '所选模型不支持该思考级别；请检查 reasoning 和 thinkingLevelMap。');
     return { ...entry, thinkingLevel: level as ThinkingLevel };
   }
-  return { developer: select('developer'), analyst: select('analyst') };
+  const defaultProfile = select('default');
+  return {
+    default: defaultProfile,
+    developer: modeSettings.developer ? select('developer') : defaultProfile,
+    analyst: modeSettings.analyst ? select('analyst') : defaultProfile,
+  };
 }
 export async function loadModelProfiles(root: string, settings: ObjectValue, env: NodeJS.ProcessEnv): Promise<ModelProfiles> {
   const explicit = env.DAAS_MODELS_FILE;

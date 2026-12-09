@@ -1,0 +1,83 @@
+{
+  "module": "ops",
+  "title": "平台运维与故障诊断",
+  "description": "用于查询已发布/开发中 API 的详细配置、近期调用报错日志与数据源健康状态",
+  "apis": [
+    {
+      "id": "ops.api.detail",
+      "version": "1",
+      "title": "查询 API 配置详情",
+      "description": "按 apiId 查询接口状态、关联数据源、SQL 模板、必填入参列表、超时与 QPS 限流配置",
+      "method": "GET",
+      "path": "/api/v1/ops/apis/{apiId}",
+      "effect": "read",
+      "requiresSpaceHeader": true,
+      "params": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "apiId": { "type": "string", "maxLength": 120 }
+          },
+          "required": ["apiId"],
+          "additionalProperties": false
+        }
+      },
+      "limits": {
+        "timeoutMs": 15000,
+        "maxBytes": 262144,
+        "maxRowsForModel": 30
+      }
+    },
+    {
+      "id": "ops.log.recent",
+      "version": "1",
+      "title": "查询近期 API 调用与报错日志",
+      "description": "按 traceId 或 apiId 检索最近的调用日志、HTTP 状态码、平台错误码（如 DAAS-5002/DAAS-4001）、耗时与报错详情",
+      "method": "GET",
+      "path": "/api/v1/ops/logs",
+      "effect": "read",
+      "requiresSpaceHeader": true,
+      "params": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "apiId": { "type": "string", "maxLength": 120 },
+            "traceId": { "type": "string", "maxLength": 128 },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 30 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "limits": {
+        "timeoutMs": 15000,
+        "maxBytes": 524288,
+        "maxRowsForModel": 20
+      }
+    },
+    {
+      "id": "ops.datasource.health",
+      "version": "1",
+      "title": "查询数据源连通与连接池状态",
+      "description": "按 datasourceId 检查数据源在线状态、活跃连接数、最大连接池容量与 Ping 延迟",
+      "method": "GET",
+      "path": "/api/v1/ops/datasources/{datasourceId}/health",
+      "effect": "read",
+      "requiresSpaceHeader": true,
+      "params": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "datasourceId": { "type": "string", "maxLength": 120 }
+          },
+          "required": ["datasourceId"],
+          "additionalProperties": false
+        }
+      },
+      "limits": {
+        "timeoutMs": 15000,
+        "maxBytes": 131072,
+        "maxRowsForModel": 20
+      }
+    }
+  ]
+}

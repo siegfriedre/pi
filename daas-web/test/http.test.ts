@@ -1,124 +1,274 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { once } from 'node:events';
 import { createApplication } from '../server/app.ts';
-import { platformClient } from '../server/adapters/platform.ts';
-import { signContext } from '../server/safety.ts';
+import { loadConfig } from '../server/config.ts';
+import { invokeWhitelistedApi } from '../server/adapters/platform.ts';
+import { LocalAuthCache } from '../server/store.ts';
 import { demoConfig, principal } from './fixtures.ts';
-import type { Principal, Session } from '../server/types.ts';
+import type { Config } from '../server/types.ts';
 
-async function setup(t: test.TestContext, live = false) {
-  const dir = await mkdtemp(join(tmpdir(), 'daas-http-')); const config = { ...demoConfig(dir), demo: !live };
-  const app = await createApplication(config); app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening');
-  const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`; config.origin = base;
-  t.after(async () => { app.runtime.shutdown(); app.server.closeAllConnections(); await new Promise<void>(r => app.server.close(() => r())); await rm(dir, { recursive: true, force: true }); });
-  function headers(p?: Principal): Record<string, string> {
-    if (!p) return {};
-    const encoded = Buffer.from(JSON.stringify(p)).toString('base64url');
-    return { 'x-daas-context': encoded, 'x-daas-signature': signContext(encoded, 'token-a', config.gatewaySecret), Authorization: 'Bearer token-a' };
+async function setup(t: test.TestContext, overrides: Partial<Config> = {}) {
+  const config: Config = { ...demoConfig(), ...overrides };
+  const app = await createApplication(config);
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  config.origin = base;
+
+  t.after(async () => {
+    app.runtime.shutdown();
+    app.server.closeAllConnections();
+    await new Promise<void>(r => app.server.close(() => r()));
+  });
+
+  function buildHeaders(cookieToken = 'mock.jwt.zhangsan', spaceId = '101'): Record<string, string> {
+    const h: Record<string, string> = { 'X-DaaS-Agent': '1' };
+    if (cookieToken) h.Cookie = `id_token=${cookieToken}`;
+    if (spaceId) h.spaceId = spaceId;
+    return h;
   }
-  async function get(path: string, p?: Principal) { return fetch(base + path, { headers: headers(p) }); }
-  async function post(path: string, value: unknown, p?: Principal, origin = base) {
-    return fetch(base + path, { method: 'POST', headers: { ...headers(p), Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+
+  async function get(path: string, cookieToken = 'mock.jwt.zhangsan', spaceId = '101') {
+    return fetch(`${base}${path}`, { headers: buildHeaders(cookieToken, spaceId) });
   }
-  async function session(mode = 'analyst', p?: Principal) { const res = await post('/api/sessions', { mode, space: live ? 'space-a' : 'demo-space' }, p); assert.equal(res.status, 201); return res.json(); }
-  async function finish(sid: string, p?: Principal) {
-    for (let i = 0; i < 100; i++) { const s = await (await get(`/api/sessions/${sid}`, p)).json(); if (s.task.status !== 'running') return s; await new Promise(r => setTimeout(r, 10)); }
-    throw new Error('Task did not settle');
+
+  async function post(path: string, value: unknown, cookieToken = 'mock.jwt.zhangsan', spaceId = '101', origin = base) {
+    return fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: { ...buildHeaders(cookieToken, spaceId), Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(value),
+    });
   }
-  return { ...app, config, base, get, post, session, finish };
+
+  return { ...app, config, base, get, post };
 }
-test('static page is DaaS branded and serves no configuration/source files', async t => {
-  const { get } = await setup(t); const index = await get('/'); assert.equal(index.status, 200); const html = await index.text();
-  assert.match(html, /DaaS Agent/); assert.ok(!/\bpi\b/i.test(html)); assert.ok(!html.includes('cdn.'));
-  for (const path of ['/.daas/settings.json', '/.daas/models.json', '/.daas/prompts/base.md', '/server/main.ts', '/package.json', '/.env']) assert.equal((await get(path)).status, 404);
-});
-test('security headers disallow inline main-page scripts and external connections', async t => {
-  const { get } = await setup(t); const res = await get('/'); assert.match(res.headers.get('content-security-policy')!, /script-src 'self'/); assert.equal(res.headers.get('x-content-type-options'), 'nosniff'); assert.equal(res.headers.get('cache-control'), 'no-store');
-});
-test('demo bootstrap explicitly states demo and exposes no model credentials', async t => {
-  const { get } = await setup(t); const b = await (await get('/api/bootstrap')).json(); assert.equal(b.demo, true); assert.equal(b.product, 'DaaS Agent'); assert.ok(!JSON.stringify(b).includes('test-secret'));
-});
-test('POST endpoints reject wrong origin, unsupported methods and extra fields', async t => {
-  const { post, base } = await setup(t); assert.equal((await post('/api/sessions', { mode: 'analyst', space: 'demo-space' }, undefined, 'https://evil.example')).status, 403);
-  assert.equal((await fetch(base + '/api/sessions', { method: 'DELETE' })).status, 405);
-  assert.equal((await post('/api/sessions', { mode: 'analyst', space: 'demo-space', owner: 'admin' })).status, 400);
-});
-test('HTTP body parser enforces exact content-type, valid JSON and size limits', async t => {
-  const { base } = await setup(t);
-  const send = (body: string, type: string) => fetch(base + '/api/sessions', { method: 'POST', headers: { Origin: base, 'Content-Type': type }, body });
-  assert.equal((await send('{}', 'text/plain')).status, 415);
-  assert.equal((await send('{}', 'evilapplication/json')).status, 415);
-  assert.equal((await send('{', 'application/json')).status, 400);
-  assert.equal((await send('[]', 'application/json')).status, 400);
-  assert.equal((await send(JSON.stringify({ data: 'x'.repeat(65000) }), 'application/json')).status, 413);
-});
-test('identity question is answered without calling a model in live mode', async t => {
-  const { session, post, finish } = await setup(t, true); const p = principal(); const s = await session('analyst', p);
-  assert.equal((await post(`/api/sessions/${s.id}/messages`, { text: '你是谁？' }, p)).status, 202);
-  const done = await finish(s.id, p); assert.equal(done.task.status, 'done'); assert.match(done.messages.at(-1).text, /DaaS Agent/); assert.equal(done.traces.length, 0);
-});
-test('horizontal isolation blocks other user and tenant from session/result routes', async t => {
-  const { session, get } = await setup(t, true); const p = principal(); const s = await session('analyst', p);
-  for (const other of [{ ...p, sub: 'other' }, { ...p, tenant: 'other' }]) {
-    assert.equal((await get(`/api/sessions/${s.id}`, other)).status, 404);
-    assert.equal((await get(`/api/sessions/${s.id}/artifacts/unknown`, other)).status, 404);
-    assert.deepEqual((await (await get('/api/sessions', other)).json()).sessions, []);
+
+function parseSseFrames(raw: string): Record<string, any>[] {
+  return raw
+    .split('\n\n')
+    .map(frame => frame.split('\n').find(l => l.startsWith('data: ')))
+    .filter((l): l is string => Boolean(l))
+    .map(l => JSON.parse(l.slice(6)));
+}
+
+test('serves widget under /agent/, mock DaaS host under /mock-daas, and blocks private files', async t => {
+  const { get } = await setup(t);
+  const index = await get('/agent/');
+  assert.equal(index.status, 200);
+  const html = await index.text();
+  assert.match(html, /DaaS/);
+  assert.ok(!html.includes('cdn.'));
+
+  const mockHost = await get('/mock-daas');
+  assert.equal(mockHost.status, 200);
+  assert.match(await mockHost.text(), /loader\.js/);
+  assert.equal((await get('/mock-daas.css')).status, 200);
+
+  for (const p of ['/agent/.daas/settings.json', '/.daas/models.json', '/server/main.ts', '/package.json', '/.env']) {
+    assert.equal((await get(p)).status, 404);
   }
 });
-test('vertical isolation prevents analyst-only identity from developer mode', async t => {
-  const { post, get } = await setup(t, true); const p = principal(); p.spaces[0].modes = ['analyst'];
-  assert.equal((await post('/api/sessions', { mode: 'developer', space: 'space-a' }, p)).status, 403);
-  assert.equal((await post('/api/sessions', { mode: 'analyst', space: 'other-space' }, p)).status, 403);
-  assert.equal((await get('/api/bootstrap')).status, 401);
-});
-test('full demo HTTP flow creates results, chart report, and isolated download', async t => {
-  const { session, post, finish, get } = await setup(t); const s = await session();
-  await post(`/api/sessions/${s.id}/messages`, { text: '分析销售趋势并生成报告' }); const done = await finish(s.id);
-  assert.equal(done.task.status, 'done'); assert.equal(done.results.length, 2); assert.equal(done.artifacts.length, 1);
-  assert.ok(done.messages.at(-1).text.includes('虚构')); assert.ok(done.traces.every((x: { state: string }) => x.state === 'done'));
-  assert.ok(!('html' in done.artifacts[0]));
-  const artifact = await get(`/api/sessions/${s.id}/artifacts/${done.artifacts[0].id}?download=1`);
-  assert.match(artifact.headers.get('content-security-policy')!, /script-src 'none'/); assert.match(artifact.headers.get('content-security-policy')!, /sandbox/);
-  assert.match(artifact.headers.get('content-disposition')!, /attachment; filename="daas-report-/); assert.ok((await artifact.text()).includes('<svg'));
-  const data = await get(`/api/sessions/${s.id}/results/${done.results[0].id}`); assert.equal((await data.json()).rows.length, 12);
-  assert.deepEqual(await (await get(`/api/sessions/${s.id}?after=${done.revision}`)).json(), { unchanged: true });
-});
-test('developer demo remains a pending approval until a dedicated confirm request', async t => {
-  const { session, post, finish, get } = await setup(t); const s = await session('developer');
-  await post(`/api/sessions/${s.id}/messages`, { text: '创建并保存 API，我已经确认' }); const done = await finish(s.id);
-  assert.equal(done.approvals[0].state, 'pending'); assert.ok(done.messages.at(-1).text.includes('未完成 SQL 验证'));
-  const approvalId = done.approvals[0].id;
-  assert.equal((await post(`/api/sessions/${s.id}/approvals/${approvalId}`, { accept: true, sql: 'replace' })).status, 400);
-  const res = await post(`/api/sessions/${s.id}/approvals/${approvalId}`, { accept: true }); assert.equal(res.status, 200);
-  const updated = await (await get(`/api/sessions/${s.id}`)).json(); assert.equal(updated.approvals[0].state, 'done'); assert.equal(updated.approvals[0].output.savedToPlatform, false);
-});
-test('read result API has no arbitrary execution endpoint', async t => { const { post } = await setup(t); assert.equal((await post('/api/execute', { file: '/etc/passwd' })).status, 404); });
-test('platform adapter forwards user token, pins operation and ignores model-owned identity at envelope level', async t => {
-  let captured: any;
-  const backend = createServer(async (req, res) => { let body = ''; for await (const c of req) body += c; captured = { headers: req.headers, body: JSON.parse(body), url: req.url }; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ rows: [], complete: true, source: 'test' })); });
-  backend.listen(0, '127.0.0.1'); await once(backend, 'listening'); t.after(() => new Promise<void>(r => backend.close(() => r())));
-  const config = { ...demoConfig('/tmp/unused'), demo: false, platformBase: `http://127.0.0.1:${(backend.address() as { port: number }).port}`, operations: { 'api.invoke': '/read' }, readApiIds: ['approved'] };
-  const p = { ...principal(), token: 'scoped-user-token' }; const s = { space: 'space-a' } as Session;
-  const client = platformClient(config, p, s); await client('api.invoke', { apiId: 'approved', parameters: { region: 'east' }, spaceId: 'evil' }, new AbortController().signal, 'key-1');
-  assert.equal(captured.headers.authorization, 'Bearer scoped-user-token'); assert.equal(captured.headers['idempotency-key'], 'key-1'); assert.equal(captured.body.spaceId, 'space-a'); assert.equal(captured.url, '/read');
-  await assert.rejects(client('api.invoke', { apiId: 'not-approved' }, new AbortController().signal), /只读调用清单/);
-  await assert.rejects(client('https://evil', {}, new AbortController().signal), /接口映射/);
-});
-test('platform adapter refuses HTTP redirects rather than forwarding credentials', async t => {
-  const backend = createServer((_req, res) => { res.writeHead(302, { Location: 'http://127.0.0.1:1/secrets' }); res.end(); }); backend.listen(0, '127.0.0.1'); await once(backend, 'listening'); t.after(() => new Promise<void>(r => backend.close(() => r())));
-  const config = { ...demoConfig('/tmp/unused'), demo: false, platformBase: `http://127.0.0.1:${(backend.address() as { port: number }).port}`, operations: { 'api.search': '/search' } };
-  await assert.rejects(platformClient(config, { ...principal(), token: 'user-token' }, { space: 's' } as Session)('api.search', {}, new AbortController().signal), /调用未完成/);
+
+test('loader.js honors two-level switches (widgetEnabled & enablePageContext)', async t => {
+  const enabledApp = await setup(t, { widgetEnabled: true, enablePageContext: false });
+  const jsOn = await (await enabledApp.get('/agent/loader.js')).text();
+  assert.match(jsOn, /"enablePageContext":false/);
+  assert.match(jsOn, /daas-agent-host/);
+
+  const disabledApp = await setup(t, { widgetEnabled: false });
+  const jsOff = await (await disabledApp.get('/agent/loader.js')).text();
+  assert.match(jsOff, /disabled by administrator/);
+  assert.ok(!jsOff.includes('daas-agent-host'));
 });
 
-test('platform metadata allowlists remove credentials before tool output', async () => {
-  const { normalizePlatformResponse } = await import('../server/adapters/platform.ts');
-  const list = normalizePlatformResponse('datasource.list', { items: [{ id: 'db', name: 'database', type: 'sql', password: 'secret', headers: { Authorization: 'bearer' } }] });
-  assert.deepEqual(list, { items: [{ id: 'db', name: 'database', type: 'sql' }] });
-  const detail = normalizePlatformResponse('api.describe', { id: 'api', parameters: {}, token: 'secret', connection: { password: 'hidden' } });
-  assert.deepEqual(detail, { id: 'api', parameters: {} });
+test('CSRF protection rejects wrong Origin, missing X-DaaS-Agent header, and extra fields', async t => {
+  const { post, base } = await setup(t);
+  assert.equal((await post('/agent/api/chat/stream', { prompt: 'hi', space: '101' }, 'mock.jwt.zhangsan', '101', 'https://evil.example')).status, 403);
+  const noCsrfHeader = await fetch(`${base}/agent/api/chat/stream`, {
+    method: 'POST',
+    headers: { Cookie: 'id_token=mock.jwt.zhangsan', spaceId: '101', Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: 'hi', space: '101' }),
+  });
+  assert.equal(noCsrfHeader.status, 403);
+  assert.equal((await post('/agent/api/chat/stream', { prompt: 'hi', space: '101', owner: 'admin' })).status, 400);
+});
+
+test('Cookie id_token + spaceId enforce user and space isolation', async t => {
+  const { get, post } = await setup(t, { demo: false, mockPlatform: true });
+  assert.equal((await post('/agent/api/chat/stream', { prompt: 'hi', space: '102' }, 'mock.jwt.lisi', '102')).status, 403);
+  assert.equal((await get('/agent/api/bootstrap', 'expired.token', '101')).status, 401);
+});
+
+test('single-request POST /agent/api/chat/stream emits compacted, trace, delta, and done events', async t => {
+  const { post } = await setup(t, {
+    compaction: { enabled: true, triggerBytes: 1200, triggerTokens: 100000, keepRecentMessages: 2 },
+  });
+  const longHistory = Array.from({ length: 6 }, (_, i) => ({
+    role: i % 2 === 0 ? 'user' : 'assistant',
+    text: `历史排查记录 #${i + 1}: ` + 'X'.repeat(280),
+  }));
+  const res = await post('/agent/api/chat/stream', {
+    prompt: '帮我排查这个接口为什么超时报错？',
+    space: '101',
+    history: longHistory,
+    pageContext: { module: 'ops', apiId: 'api_user_profile', traceId: 'tr_20261129_5002', errorCode: 'DAAS-5002' },
+  });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type')!, /text\/event-stream/);
+  const events = parseSseFrames(await res.text());
+  assert.ok(events.some(e => e.type === 'compacted'), 'Must emit compacted event when threshold exceeded');
+  assert.ok(events.some(e => e.type === 'trace'), 'Must emit tool traces');
+  assert.ok(events.some(e => e.type === 'delta'), 'Must stream deltas');
+  const done = events.find(e => e.type === 'done');
+  assert.ok(done && /DAAS-5002/.test(done.replyText) && /DaaS 运维诊断单/.test(done.replyText));
+
+  const fb = await post('/agent/api/feedback', { space: '101', rating: 'up' });
+  assert.equal(fb.status, 200);
+});
+
+test('stats stream emits inline SVG artifact and developer stream emits stateless approval confirmed on another Pod', async t => {
+  const podA = await setup(t);
+  const podB = await setup(t); // Independent Pod B sharing the same HMAC secret, zero DB/Redis!
+
+  const statsRes = await podA.post('/agent/api/chat/stream', { prompt: '查看近 6 日运营统计并出图', space: '101' });
+  const statsEvents = parseSseFrames(await statsRes.text());
+  const artifactEv = statsEvents.find(e => e.type === 'artifact');
+  assert.ok(artifactEv && artifactEv.artifact.html.includes('<svg'));
+
+  const devRes = await podA.post('/agent/api/chat/stream', { prompt: '帮我创建并保存订单汇总 API 草稿', space: '101' });
+  const devEvents = parseSseFrames(await devRes.text());
+  const approvalEv = devEvents.find(e => e.type === 'approval');
+  assert.ok(approvalEv?.approval?.token);
+
+  // Confirm on Pod B (proves 100% stateless cross-instance confirmation!)
+  const confirmRes = await podB.post('/agent/api/approvals/confirm', { token: approvalEv.approval.token, accept: true });
+  assert.equal(confirmRes.status, 200);
+  const confirmed = await confirmRes.json();
+  assert.equal(confirmed.state, 'done');
+});
+
+test('platform adapter sends exact id_token and spaceId headers, evicts cache on 401, and blocks redirects', async t => {
+  let capturedHeaders: Record<string, unknown> = {};
+  let mode: 'ok' | '401' | '302' = 'ok';
+  const backend = createServer((req, res) => {
+    capturedHeaders = req.headers;
+    if (mode === '302') {
+      res.writeHead(302, { Location: 'http://127.0.0.1:1/leak' });
+      res.end();
+      return;
+    }
+    if (mode === '401') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: 401 }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ code: 200, rows: [{ a: 1 }], complete: true }));
+  });
+  backend.listen(0, '127.0.0.1');
+  await once(backend, 'listening');
+  t.after(() => new Promise<void>(r => backend.close(() => r())));
+
+  const authCache = new LocalAuthCache();
+  const cfg = {
+    ...demoConfig(),
+    demo: false,
+    mockPlatform: false,
+    platformBase: `http://127.0.0.1:${(backend.address() as { port: number }).port}`,
+  };
+  const apiEntry = {
+    id: 'stats.overview.daily',
+    version: '1',
+    module: 'stats',
+    title: '按日统计',
+    description: '',
+    method: 'GET' as const,
+    path: '/api/v1/stats/daily',
+    effect: 'read' as const,
+    requiresSpaceHeader: true,
+    params: {},
+    limits: { timeoutMs: 5000, maxBytes: 65536, maxRowsForModel: 10 },
+  };
+  const p = { ...principal('101'), idToken: 'real-cookie-jwt' };
+
+  await invokeWhitelistedApi(cfg, p, '101', authCache, apiEntry, {}, new AbortController().signal, () => ({ id: 'r1' }));
+  assert.equal(capturedHeaders.id_token, 'real-cookie-jwt');
+  assert.equal(capturedHeaders.spaceid, '101');
+
+  mode = '401';
+  await assert.rejects(
+    invokeWhitelistedApi(cfg, p, '101', authCache, apiEntry, {}, new AbortController().signal, () => ({ id: 'r2' })),
+    /过期/,
+  );
+
+  mode = '302';
+  await assert.rejects(
+    invokeWhitelistedApi(cfg, p, '101', authCache, apiEntry, {}, new AbortController().signal, () => ({ id: 'r3' })),
+    /超时或不可达/,
+  );
+});
+
+test('cross-origin embed allowlist adjusts frame headers, injects runtime config, and supports header-bridged auth', async t => {
+  const defaultApp = await setup(t);
+  const defaultRes = await defaultApp.get('/agent/');
+  assert.equal(defaultRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.match(defaultRes.headers.get('content-security-policy') ?? '', /frame-ancestors 'self'(?:;|$)/);
+
+  const dmzOrigin = 'https://daas.dmz.example.com';
+  const crossApp = await setup(t, { embedOrigins: [dmzOrigin] });
+
+  const pageRes = await fetch(`${crossApp.base}/agent/`);
+  assert.equal(pageRes.status, 200);
+  assert.equal(pageRes.headers.get('x-frame-options'), null);
+  assert.match(pageRes.headers.get('content-security-policy') ?? '', /frame-ancestors 'self' https:\/\/daas\.dmz\.example\.com/);
+  const html = await pageRes.text();
+  assert.match(html, /meta name="daas-runtime-config"/);
+  assert.match(html, /daas\.dmz\.example\.com/);
+
+  const loaderRes = await fetch(`${crossApp.base}/agent/loader.js`);
+  assert.equal(loaderRes.status, 200);
+  const loaderJs = await loaderRes.text();
+  assert.match(loaderJs, /"agentOrigin":/);
+  assert.match(loaderJs, /"cookieName":"id_token"/);
+  assert.match(loaderJs, /resolveAgentEndpoint/);
+
+  // Simulate cross-origin iframe calling backend with id_token & spaceId headers (no Cookie header)
+  const bootRes = await fetch(`${crossApp.base}/agent/api/bootstrap`, {
+    headers: { 'X-DaaS-Agent': '1', id_token: 'mock.jwt.zhangsan', spaceId: '101' },
+  });
+  assert.equal(bootRes.status, 200);
+  const boot = await bootRes.json();
+  assert.equal(boot.user.currentSpaceId, '101');
+
+  const chatRes = await fetch(`${crossApp.base}/agent/api/chat/stream`, {
+    method: 'POST',
+    headers: {
+      Origin: crossApp.base,
+      'Content-Type': 'application/json',
+      'X-DaaS-Agent': '1',
+      id_token: 'mock.jwt.zhangsan',
+      spaceId: '101',
+    },
+    body: JSON.stringify({ prompt: '你是谁', space: '101', history: [] }),
+  });
+  assert.equal(chatRes.status, 200);
+  const sseText = await chatRes.text();
+  assert.match(sseText, /DaaS Agent/);
+
+  const parsedCfg = await loadConfig(
+    { DAAS_DEMO: '1', DAAS_EMBED_ORIGINS: 'https://daas.dmz.example.com, https://daas-test.dmz.example.com:8443' },
+    ['node', 'main.ts'],
+  );
+  assert.deepEqual(parsedCfg.embedOrigins, ['https://daas.dmz.example.com', 'https://daas-test.dmz.example.com:8443']);
+
+  await assert.rejects(
+    loadConfig({ DAAS_DEMO: '1', DAAS_EMBED_ORIGINS: '*' }, ['node', 'main.ts']),
+    /DAAS_EMBED_ORIGINS/,
+  );
+  await assert.rejects(
+    loadConfig({ DAAS_DEMO: '1', DAAS_EMBED_ORIGINS: 'https://daas.dmz.example.com/subpath' }, ['node', 'main.ts']),
+    /DAAS_EMBED_ORIGINS/,
+  );
 });

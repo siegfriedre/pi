@@ -1,0 +1,139 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 13.5px/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.nav {
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 0 24px;
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.15);
+}
+
+.nav-left { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+.logo-wrap { display: flex; align-items: center; gap: 9px; }
+.logo-badge {
+  background: linear-gradient(135deg, #2563eb, #0d9488);
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+.logo-wrap strong { font-size: 15px; letter-spacing: -0.2px; }
+.host-tag {
+  font-size: 11px;
+  color: #94a3b8;
+  border: 1px solid #334155;
+  padding: 1px 7px;
+  border-radius: 99px;
+}
+
+.nav-tabs { display: flex; gap: 6px; }
+.nav-tabs a {
+  color: #cbd5e1;
+  text-decoration: none;
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  transition: background 0.15s, color 0.15s;
+}
+.nav-tabs a.active, .nav-tabs a:hover { background: #1e293b; color: #ffffff; font-weight: 500; }
+
+.controls { display: flex; align-items: center; gap: 14px; font-size: 12px; flex-wrap: wrap; padding: 6px 0; }
+.ctrl-item { display: flex; align-items: center; gap: 6px; color: #cbd5e1; }
+.ctrl-item code { background: #1e293b; color: #93c5fd; padding: 1px 5px; border-radius: 4px; }
+.ctrl-item select {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 7px;
+  padding: 5px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.ctrl-check { display: flex; align-items: center; gap: 6px; color: #cbd5e1; cursor: pointer; }
+
+.container {
+  max-width: 960px;
+  margin: 24px 24px 80px;
+  padding-right: 12px;
+}
+@media (min-width: 1460px) {
+  .container { margin-left: 48px; max-width: calc(100vw - 560px); }
+}
+
+.banner {
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  border-left: 4px solid #2563eb;
+  padding: 14px 18px;
+  border-radius: 12px;
+  margin-bottom: 18px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+.banner-title { font-weight: 650; color: #1e3a8a; font-size: 14px; margin-bottom: 4px; }
+.banner p { margin: 0 0 10px; font-size: 12.5px; color: #475569; }
+.status-bar { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: #64748b; }
+
+.card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 20px 22px;
+  margin-bottom: 18px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+}
+.card h2 { margin: 0 0 4px; font-size: 16px; font-weight: 650; color: #0f172a; }
+.sub { margin: 0 0 14px; font-size: 12.5px; color: #64748b; }
+
+.grid-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid #f1f5f9; }
+th { background: #f8fafc; color: #475569; font-weight: 600; font-size: 12px; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: #f1f5f9;
+  color: #0f172a;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.tag-err {
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.btn-group { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn {
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 7px 13px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.btn.primary { background: #2563eb; color: #fff; }
+.btn.primary:hover { background: #1d4ed8; }
+.btn.warn { background: #fef2f2; color: #dc2626; border-color: #fecaca; font-weight: 600; }
+.btn.warn:hover { background: #dc2626; color: #fff; }
+.btn.ghost { background: #f8fafc; color: #334155; border-color: #cbd5e1; }
+.btn.ghost:hover { background: #e2e8f0; }

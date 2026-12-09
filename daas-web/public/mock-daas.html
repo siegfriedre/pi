@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>DaaS 数据服务平台 · 模拟宿主控制台</title>
+  <link rel="icon" href="/agent/favicon.svg">
+  <link rel="stylesheet" href="/mock-daas.css">
+  <script type="module" src="/mock-daas.js"></script>
+  <!-- 一行代码挂载独立 DaaS Agent 侧边悬浮窗（data-auto-open="true" 方便打开页面直接预览助手样式） -->
+  <script src="/agent/loader.js" data-auto-open="true" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-left">
+      <div class="logo-wrap">
+        <span class="logo-badge">DaaS</span>
+        <strong>数据服务平台</strong>
+        <span class="host-tag">模拟 Vue2 宿主</span>
+      </div>
+      <nav class="nav-tabs">
+        <a href="#/ops-logs?apiId=api_user_profile&traceId=tr_20261129_5002">调用日志监控</a>
+        <a href="#/api-dev?apiId=api_order_monthly&datasourceId=ds_mysql_trade">API 开发工作台</a>
+        <a href="#/stats-dashboard">空间运营看板</a>
+      </nav>
+    </div>
+
+    <div class="controls">
+      <label class="ctrl-item">
+        <span>Cookie <code>id_token</code></span>
+        <select id="mock-user">
+          <option value="mock.jwt.zhangsan">张三（101/102 开发权限）</option>
+          <option value="mock.jwt.lisi">李四（仅 101 只读权限）</option>
+          <option value="expired.jwt.token">模拟过期 Token（测 401）</option>
+        </select>
+      </label>
+      <label class="ctrl-item">
+        <span>Cookie <code>spaceId</code></span>
+        <select id="mock-space">
+          <option value="101">101 · 订单业务空间</option>
+          <option value="102">102 · 用户增长空间</option>
+          <option value="999">999 · 未授权空间（测 403）</option>
+        </select>
+      </label>
+      <label class="ctrl-check">
+        <input type="checkbox" id="toggle-ctx" checked>
+        <span>页面上下文感知</span>
+      </label>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="banner">
+      <div class="banner-title">联调模拟宿主说明（右侧已自动展开 DaaS 助手悬浮窗）</div>
+      <p>与真实公司 DaaS 平台一致：切换顶部账号写入 <code>Cookie: id_token</code>，切换空间写入 <code>Cookie: spaceId</code>；无需 Vue2 宿主写任何胶水代码，右侧同源悬浮窗会自动同步当前空间标签与对话隔离。</p>
+      <div class="status-bar">
+        <span>Cookie: <code id="cur-cookie">-</code></span>
+        <span>Cookie: <code id="cur-space">-</code></span>
+        <span>当前路由: <code id="cur-route">-</code></span>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2>API 调用异常监控</h2>
+          <p class="sub">模拟线上报错现场，点击「模拟 axios 报错上报」测试 <code>daas-agent:error</code> 无感捕获，或点「问 AI 排查」一键诊断</p>
+        </div>
+        <button class="btn ghost" id="sim-axios-error" type="button">模拟 axios 报错上报</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>发生时间</th><th>TraceId</th><th>接口 ID</th><th>异常状态</th><th>耗时</th><th>快速排障</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>16:18:04</td>
+            <td><code>tr_20261129_5002</code></td>
+            <td><code>api_user_profile</code></td>
+            <td><span class="tag-err">DAAS-5002 SQL 超时</span></td>
+            <td>3,008 ms</td>
+            <td><button class="btn warn ask-ai" data-api="api_user_profile" data-trace="tr_20261129_5002" data-code="DAAS-5002" data-prompt="帮我排查这个接口为什么报 DAAS-5002 超时？">问 AI 排查</button></td>
+          </tr>
+          <tr>
+            <td>16:10:22</td>
+            <td><code>tr_20261129_4001</code></td>
+            <td><code>api_order_monthly</code></td>
+            <td><span class="tag-err">DAAS-4001 参数错误</span></td>
+            <td>6 ms</td>
+            <td><button class="btn warn ask-ai" data-api="api_order_monthly" data-trace="tr_20261129_4001" data-code="DAAS-4001" data-prompt="帮我看看 tr_20261129_4001 为什么报 4001 参数错误，应该怎么传参？">问 AI 排查</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <div class="grid-two">
+      <section class="card">
+        <h2>数据 API 开发工作台</h2>
+        <p class="sub">当前绑定数据源：<code>ds_mysql_trade</code>（含表 <code>dws_order_summary</code>、<code>dwd_order_detail</code>）</p>
+        <div class="btn-group">
+          <button class="btn ghost ask-ai" data-prompt="数据 API 的 SQL 参数占位符应该用 #{} 还是 ${}？发布后调用方怎么带鉴权头请求？">咨询参数规范与调用方式</button>
+          <button class="btn primary ask-ai" data-prompt="帮我基于 ds_mysql_trade 的订单汇总表创建一个按月统计区域销售额的 API 草稿">生成 SQL 草稿（体验确认卡）</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>空间运营数据看板</h2>
+        <p class="sub">统计当前业务空间近 6 日 API 调用量、成功率、P95 延迟与慢查询排行</p>
+        <div class="btn-group">
+          <button class="btn primary ask-ai" data-prompt="查看当前空间近 6 天 API 调用量趋势和慢查询排行，并生成趋势折线图">生成近 6 日运营趋势折线图</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</body>
+</html>

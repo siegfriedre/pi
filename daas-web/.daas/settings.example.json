@@ -1,8 +1,29 @@
 {
   "defaultProvider": "deepseek",
   "defaultModel": "deepseek-flash",
-  "defaultThinkingLevel": "high",
-  "modeModels": {},
-  "operations": {},
-  "readApiIds": []
+  "defaultThinkingLevel": "low",
+  "basePath": "/agent",
+  "widgetEnabled": true,
+  "enablePageContext": true,
+  "authMode": "cookie-bff",
+  "cookieName": "id_token",
+  "spaceHeaderName": "spaceId",
+  "authCacheTtlMs": 45000,
+  "compaction": {
+    "enabled": true,
+    "triggerBytes": 512000,
+    "triggerTokens": 64000,
+    "keepRecentMessages": 6
+  },
+  "esLog": {
+    "enabled": false,
+    "url": "http://es.internal:9200",
+    "indexPrefix": "daas-agent-chat",
+    "indexMode": "static",
+    "username": "daas_writer",
+    "flushIntervalMs": 3000,
+    "batchSize": 20,
+    "maxQueueSize": 500,
+    "timeoutMs": 3000
+  }
 }

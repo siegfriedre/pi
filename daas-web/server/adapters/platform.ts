@@ -1,56 +1,182 @@
-import { AppError, validateJson } from '../safety.ts';
-import type { Args, Config, Principal, Session } from '../types.ts';
+import { buildDaasRequestHeaders, invalidatePrincipalAuth } from './auth.ts';
+import type { ApiManifestEntry } from '../knowledge.ts';
+import { handleMockDaasApi } from '../mock-daas.ts';
+import { AppError, validate, validateJson } from '../safety.ts';
+import type { AuthCache } from '../storage/types.ts';
+import type { Args, Config, Json, Principal } from '../types.ts';
 
-// Only administrator-mapped operations can reach the platform. The LLM cannot choose a URL/method/header.
-// Adapt payload/response normalization here to your company's existing API contract.
-export function platformClient(config: Config, principal: Principal, session: Session) {
-  return async (operation: string, args: Args, signal: AbortSignal, key?: string): Promise<unknown> => {
-    if (config.demo) throw new AppError('DEMO_ONLY', '演示环境不访问真实平台。');
-    const path = Object.hasOwn(config.operations, operation) ? config.operations[operation] : undefined;
-    if (!config.platformBase || !path) throw new AppError('PLATFORM_NOT_CONFIGURED', '该平台能力尚未完成接口映射，请管理员配置后再使用。', 503);
-    if (operation === 'api.invoke' && !config.readApiIds.includes(String(args.apiId))) throw new AppError('API_NOT_APPROVED', '此 API 尚未纳入管理员批准的只读调用清单。', 403);
-    if (!principal.token) throw new AppError('UNAUTHENTICATED', '缺少平台用户身份。', 401);
-    const endpoint = new URL(config.platformBase.replace(/\/$/, '') + path);
-    const combined = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+function buildTargetPath(
+  entry: ApiManifestEntry,
+  pathParams: Args | undefined,
+  queryParams: Args | undefined,
+): { pathname: string; searchParams: URLSearchParams } {
+  if (entry.params.path) validate(entry.params.path, pathParams ?? {}, 'pathParams');
+  else if (pathParams && Object.keys(pathParams).length > 0) {
+    throw new AppError('INVALID_ARGUMENTS', `接口 ${entry.id} 不接受 pathParams。`);
+  }
+  if (entry.params.query) validate(entry.params.query, queryParams ?? {}, 'query');
+  else if (queryParams && Object.keys(queryParams).length > 0) {
+    throw new AppError('INVALID_ARGUMENTS', `接口 ${entry.id} 不接受 query 参数。`);
+  }
+
+  const usedKeys = new Set<string>();
+  const pathname = entry.path.replace(/\{([A-Za-z0-9_]+)\}/g, (_all, name: string) => {
+    usedKeys.add(name);
+    const rawVal = pathParams?.[name];
+    if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') {
+      throw new AppError('INVALID_ARGUMENTS', `缺少路径参数 ${name}。`);
+    }
+    const str = String(rawVal);
+    if (str.includes('/') || str.includes('\\') || str.includes('..') || str.includes('\0')) {
+      throw new AppError('INVALID_ARGUMENTS', `路径参数 ${name} 包含非法字符。`);
+    }
+    return encodeURIComponent(str);
+  });
+
+  if (pathParams) {
+    for (const key of Object.keys(pathParams)) {
+      if (!usedKeys.has(key)) throw new AppError('INVALID_ARGUMENTS', `未知路径参数 ${key}。`);
+    }
+  }
+
+  const searchParams = new URLSearchParams();
+  if (queryParams) {
+    for (const [k, v] of Object.entries(queryParams)) {
+      if (v === undefined || v === null) continue;
+      searchParams.set(k, String(v));
+    }
+  }
+  return { pathname, searchParams };
+}
+
+export interface InvokeApiInput {
+  pathParams?: Args;
+  query?: Args;
+  body?: Args;
+}
+
+export async function invokeWhitelistedApi(
+  config: Config,
+  principal: Principal,
+  space: string,
+  authCache: AuthCache,
+  entry: ApiManifestEntry,
+  input: InvokeApiInput,
+  signal: AbortSignal,
+  addResult: (title: string, rows: Record<string, Json>[], complete: boolean, source: string) => { id: string },
+  idempotencyKey?: string,
+): Promise<unknown> {
+  const { pathname, searchParams } = buildTargetPath(entry, input.pathParams, input.query);
+  if (entry.method === 'POST') {
+    if (entry.params.body) validate(entry.params.body, input.body ?? {}, 'body');
+  } else if (input.body && Object.keys(input.body).length > 0) {
+    throw new AppError('INVALID_ARGUMENTS', `GET 接口 ${entry.id} 不接受请求体 body。`);
+  }
+
+  const reqHeaders = buildDaasRequestHeaders(principal, entry.requiresSpaceHeader ? space : undefined);
+  if (idempotencyKey) reqHeaders['Idempotency-Key'] = idempotencyKey;
+
+  let status: number;
+  let data: unknown;
+
+  if (!config.platformBase && (config.demo || config.mockPlatform)) {
+    const mockRes = handleMockDaasApi(entry.method, pathname, searchParams, input.body, reqHeaders);
+    status = mockRes.status;
+    data = mockRes.body;
+  } else {
+    if (!config.platformBase) {
+      throw new AppError('PLATFORM_NOT_CONFIGURED', '尚未配置 DAAS_PLATFORM_BASE_URL，请联系管理员配置 DaaS 后端地址。', 503);
+    }
+    const qs = searchParams.toString();
+    const endpoint = new URL(`${config.platformBase}${pathname}${qs ? `?${qs}` : ''}`);
+    const combined = AbortSignal.any([signal, AbortSignal.timeout(entry.limits.timeoutMs)]);
     let res: Response;
     try {
       res = await fetch(endpoint, {
-        method: 'POST', redirect: 'error', signal: combined,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${principal.token}`, ...(key ? { 'Idempotency-Key': key } : {}) },
-        // Server-owned identity and space cannot be overwritten by model arguments.
-        body: JSON.stringify({ parameters: args, spaceId: session.space }),
+        method: entry.method,
+        redirect: 'error',
+        signal: combined,
+        headers: {
+          ...reqHeaders,
+          ...(entry.method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(entry.method === 'POST' ? { body: JSON.stringify(input.body ?? {}) } : {}),
       });
-    } catch { throw new AppError('PLATFORM_UNAVAILABLE', '平台调用未完成；写入状态可能未知，请先核对，勿重复提交。', 502); }
-    if (!res.ok) { await res.body?.cancel(); throw new AppError(res.status === 403 ? 'FORBIDDEN' : 'PLATFORM_ERROR', res.status === 403 ? '平台拒绝了本次操作。' : '平台操作未成功，请核对请求记录。', res.status === 403 ? 403 : 502); }
-    if (!res.headers.get('content-type')?.includes('application/json')) { await res.body?.cancel(); throw new AppError('PLATFORM_FORMAT', '平台需要返回标准 JSON 数据。', 502); }
-    const reader = res.body!.getReader(); let bytes = 0; const chunks: Uint8Array[] = [];
+    } catch {
+      throw new AppError(
+        'PLATFORM_UNAVAILABLE',
+        entry.effect === 'write'
+          ? 'DaaS 平台调用超时或网络中断；写入结果状态未知，请先核对平台记录，勿重复提交。'
+          : 'DaaS 平台接口请求超时或不可达，请稍后重试。',
+        502,
+      );
+    }
+    status = res.status;
+    if (status === 401) {
+      await res.body?.cancel();
+      await invalidatePrincipalAuth(principal, authCache);
+      throw new AppError('UNAUTHENTICATED', '登录凭证已过期，请刷新 DaaS 页面后重试。', 401);
+    }
+    if (!res.headers.get('content-type')?.includes('application/json')) {
+      await res.body?.cancel();
+      throw new AppError('PLATFORM_FORMAT', `DaaS 接口返回非 JSON 响应（HTTP ${status}）。`, status === 403 ? 403 : 502);
+    }
+    const reader = res.body!.getReader();
+    let bytes = 0;
+    const chunks: Uint8Array[] = [];
     try {
-      for (;;) { const { value, done } = await reader.read(); if (done) break; bytes += value.length; if (bytes > 1024 * 1024) { await reader.cancel(); throw new AppError('RESULT_TOO_LARGE', '查询结果超过 1MB，请缩小范围或在平台汇总。', 413); } chunks.push(value); }
-      const data = JSON.parse(Buffer.concat(chunks).toString('utf8')); validateJson(data); return normalizePlatformResponse(operation, data);
-    } catch (e) { if (e instanceof AppError) throw e; throw new AppError('PLATFORM_FORMAT', '平台返回格式无法识别，请管理员检查适配器。', 502); }
-    finally { reader.releaseLock(); }
-  };
-}
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        bytes += value.length;
+        if (bytes > entry.limits.maxBytes) {
+          await reader.cancel();
+          throw new AppError('RESULT_TOO_LARGE', `接口返回数据超过上限（${Math.round(entry.limits.maxBytes / 1024)}KB），请缩小查询范围。`, 413);
+        }
+        chunks.push(value);
+      }
+      data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      throw new AppError('PLATFORM_FORMAT', 'DaaS 接口返回的 JSON 无法解析。', 502);
+    } finally {
+      reader.releaseLock();
+    }
+  }
 
-// Project metadata to an explicit allowlist so connection passwords, headers and tokens never become tool output.
-// Real query rows are business data and are NOT rewritten; DaaS must enforce their data-level authorization.
-export function normalizePlatformResponse(operation: string, data: unknown): unknown {
-  const record = (value: unknown): Record<string, unknown> => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new AppError('PLATFORM_FORMAT', '平台返回结构不符合适配器约定。', 502);
-    return value as Record<string, unknown>;
-  };
-  const pick = (value: unknown, fields: string[]) => {
-    const input = record(value); return Object.fromEntries(fields.filter(f => Object.hasOwn(input, f)).map(f => [f, input[f]]));
-  };
-  const array = (value: unknown): unknown[] => {
-    if (!Array.isArray(value)) throw new AppError('PLATFORM_FORMAT', '平台需要返回数组字段。', 502);
-    return value;
-  };
-  if (operation === 'datasource.list') return { items: array(record(data).items).map(x => pick(x, ['id', 'name', 'type'])) };
-  if (operation === 'datasource.schema') return { tables: array(record(data).tables).map(x => ({ ...pick(x, ['name', 'description']), columns: array(record(x).columns).map(c => pick(c, ['name', 'type', 'description', 'nullable'])) })) };
-  if (operation === 'api.search') return { items: array(record(data).items).map(x => pick(x, ['id', 'name', 'description', 'effect'])) };
-  if (operation === 'api.describe') return pick(data, ['id', 'name', 'description', 'parameters', 'fields', 'unit', 'period', 'effect']);
-  if (operation === 'sql.validate') return pick(data, ['validated', 'issues', 'warnings']);
-  if (operation === 'api.save_draft') return pick(data, ['draftId', 'status', 'version']);
+  validateJson(data);
+  const envelope = (data && typeof data === 'object' && !Array.isArray(data)) ? (data as Record<string, unknown>) : undefined;
+  if (status === 401 || envelope?.code === 401) {
+    await invalidatePrincipalAuth(principal, authCache);
+    throw new AppError('UNAUTHENTICATED', '登录凭证已过期，请刷新 DaaS 页面后重试。', 401);
+  }
+  if (status === 403 || envelope?.code === 'DAAS-4003' || envelope?.code === 403) {
+    throw new AppError('FORBIDDEN', String(envelope?.msg ?? '当前账号无权在所选空间执行该接口操作。'), 403);
+  }
+  if (status >= 400) {
+    throw new AppError('PLATFORM_ERROR', String(envelope?.msg ?? `DaaS 接口返回错误（HTTP ${status}）。`), status >= 500 ? 502 : 400);
+  }
+
+  const candidateRows = Array.isArray(envelope?.rows)
+    ? envelope.rows
+    : (envelope?.data && typeof envelope.data === 'object' && Array.isArray((envelope.data as Record<string, unknown>).rows))
+      ? (envelope.data as Record<string, unknown>).rows as unknown[]
+      : undefined;
+
+  if (candidateRows && candidateRows.length > 0 && candidateRows.every(r => r && typeof r === 'object' && !Array.isArray(r))) {
+    const cappedRows = candidateRows.slice(0, 2000) as Record<string, Json>[];
+    const complete = candidateRows.length <= 2000 && envelope?.complete !== false;
+    const source = typeof envelope?.source === 'string' ? envelope.source : `${entry.title} (${entry.id})`;
+    const saved = addResult(entry.title, cappedRows, complete, source);
+    const maxPreview = entry.limits.maxRowsForModel;
+    return {
+      ...envelope,
+      resultId: saved.id,
+      totalRows: candidateRows.length,
+      truncatedForModel: candidateRows.length > maxPreview,
+      rows: cappedRows.slice(0, maxPreview),
+    };
+  }
+
   return data;
 }

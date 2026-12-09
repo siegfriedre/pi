@@ -24,6 +24,24 @@ try {
       filter,
     });
   }
+  for (const asset of [
+    { file: 'app.js', format: 'esm' },
+    { file: 'loader.js', format: 'iife' },
+    { file: 'styles.css' },
+  ]) {
+    const target = join(stage, 'public', asset.file);
+    await esbuild.build({
+      entryPoints: [target],
+      outfile: target,
+      allowOverwrite: true,
+      bundle: true,
+      minify: true,
+      sourcemap: false,
+      legalComments: 'none',
+      target: ['es2022', 'chrome96'],
+      ...(asset.format ? { format: asset.format } : {}),
+    });
+  }
   const built = await esbuild.build({
     absWorkingDir: repository,
     entryPoints: [join(root, 'server/adapters/framework-entry.ts')],

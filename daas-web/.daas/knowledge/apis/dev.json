@@ -1,0 +1,102 @@
+{
+  "module": "dev",
+  "title": "数据 API 开发辅助",
+  "description": "用于查看当前空间授权的数据源、读取库表与索引结构、校验 SQL 规范以及生成草稿保存确认卡",
+  "apis": [
+    {
+      "id": "dev.datasource.list",
+      "version": "1",
+      "title": "查询当前空间可用数据源列表",
+      "description": "返回当前业务空间下已授权的数据源 ID、名称、数据库类型与在线状态",
+      "method": "GET",
+      "path": "/api/v1/dev/datasources",
+      "effect": "read",
+      "requiresSpaceHeader": true,
+      "params": {},
+      "limits": {
+        "timeoutMs": 15000,
+        "maxBytes": 262144,
+        "maxRowsForModel": 30
+      }
+    },
+    {
+      "id": "dev.datasource.schema",
+      "version": "1",
+      "title": "查询数据源表结构与字段索引",
+      "description": "按 datasourceId 查询授权数据表的字段名、数据类型、中文注释及索引情况",
+      "method": "GET",
+      "path": "/api/v1/dev/datasources/{datasourceId}/tables",
+      "effect": "read",
+      "requiresSpaceHeader": true,
+      "params": {
+        "path": {
+          "type": "object",
+          "properties": {
+            "datasourceId": { "type": "string", "maxLength": 120 }
+          },
+          "required": ["datasourceId"],
+          "additionalProperties": false
+        }
+      },
+      "limits": {
+        "timeoutMs": 20000,
+        "maxBytes": 524288,
+        "maxRowsForModel": 30
+      }
+    },
+    {
+      "id": "dev.sql.validate",
+      "version": "1",
+      "title": "校验数据 API 查询 SQL",
+      "description": "检查 SQL 是否为合法 SELECT 语句、是否遵守 #{param} 预编译占位符规范并返回识别出的参数列表",
+      "method": "POST",
+      "path": "/api/v1/dev/sql/validate",
+      "effect": "read",
+      "requiresSpaceHeader": true,
+      "params": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "datasourceId": { "type": "string", "maxLength": 120 },
+            "sql": { "type": "string", "maxLength": 10000 }
+          },
+          "required": ["datasourceId", "sql"],
+          "additionalProperties": false
+        }
+      },
+      "limits": {
+        "timeoutMs": 20000,
+        "maxBytes": 131072,
+        "maxRowsForModel": 20
+      }
+    },
+    {
+      "id": "dev.api.save_draft",
+      "version": "1",
+      "title": "保存数据 API 草稿",
+      "description": "将校验通过的 SQL 保存至当前空间 API 草稿箱（写操作：不会直接写入，需用户在悬浮窗确认卡点击确认后才执行）",
+      "method": "POST",
+      "path": "/api/v1/dev/apis/draft",
+      "effect": "write",
+      "requiresSpaceHeader": true,
+      "params": {
+        "body": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "maxLength": 100 },
+            "datasourceId": { "type": "string", "maxLength": 120 },
+            "sql": { "type": "string", "maxLength": 10000 },
+            "description": { "type": "string", "maxLength": 1000 }
+          },
+          "required": ["name", "datasourceId", "sql"],
+          "additionalProperties": false
+        }
+      },
+      "limits": {
+        "timeoutMs": 20000,
+        "maxBytes": 131072,
+        "maxRowsForModel": 10
+      }
+    }
+  ]
+}
