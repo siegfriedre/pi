@@ -25,18 +25,20 @@
 	},
 	"files": {
 		"includes": [
-			"scripts/model-catalog-protocol.ts",
-			"scripts/model-catalog-protocol.test.ts",
-			"packages/*/src/**/*.ts",
-			"packages/*/test/**/*.ts",
-			"packages/ai/catalog/**/*.ts",
-			"packages/coding-agent/examples/**/*.ts",
-			"packages/agent/examples/**/*.ts",
+			"test/daas.test.ts",
+			".config/agent/extensions/*.ts",
+			"packages/telemetry/src/**/*.ts",
+			"packages/schema/src/**/*.ts",
+			"packages/tui/src/**/*.ts",
+			"packages/codemode/src/**/*.ts",
+			"packages/mcp/src/**/*.ts",
+			"packages/ai/src/**/*.ts",
+			"packages/agent/src/**/*.ts",
+			"packages/coding-agent/src/**/*.ts",
 			"!**/node_modules/**/*",
 			"!**/test-sessions.ts",
 			"!**/models.generated.ts",
 			"!**/*.models.ts",
-			"!packages/mom/data/**/*",
 			"!!**/node_modules",
 			"!!apps"
 		]

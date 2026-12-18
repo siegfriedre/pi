@@ -6,6 +6,20 @@
 		"module": "NodeNext",
 		"moduleResolution": "NodeNext"
 	},
-	"include": ["src/**/*.ts"],
-	"exclude": ["node_modules", "dist", "**/*.d.ts", "src/**/*.d.ts"]
+	"include": [
+		"src/index.ts",
+		"src/compat.ts",
+		"src/oauth.ts",
+		"src/providers/all.ts",
+		"src/providers/compat-schema.ts",
+		"src/providers/model-schema.ts",
+		"src/utils/model-operations.ts",
+		"src/utils/retry.ts"
+	],
+	"exclude": [
+		"node_modules",
+		"dist",
+		"**/*.d.ts",
+		"src/**/*.d.ts"
+	]
 }

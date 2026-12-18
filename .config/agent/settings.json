@@ -1,0 +1,15 @@
+{
+	"defaultProvider": "deepseek",
+	"defaultModel": "deepseek-flash",
+	"defaultThinkingLevel": "high",
+	"quietStartup": true,
+	"defaultTools": [
+		"read",
+		"powershell",
+		"edit",
+		"write",
+		"ls"
+	],
+	"lastChangelogVersion": "1.10.0",
+	"theme": "dark"
+}

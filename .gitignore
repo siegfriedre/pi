@@ -49,3 +49,15 @@ packages/agent/docs/extensions/pi-server-artifact/index.md
 
 # The p4 test runner's recorded timings: each checkout's own (apps/p4/scripts/test.ts --record).
 apps/p4/test/timings.json
+
+# Daas credentials and runtime state (portable config templates are tracked)
+.config/agent/auth.json
+.config/agent/models-store.json
+.config/agent/sessions/
+.config/agent/bin/
+.config/agent/cache/
+.config/agent/trust.json
+.config/agent/mcp-auth.json
+.config/agent/mcp.log
+.config/agent/*.lock
+.config/agent/settings.json.*

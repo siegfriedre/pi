@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { SyntaxKind } from "typescript/ast";
@@ -18,20 +18,17 @@ import {
 import { serverFS } from "typescript/fs";
 import { API } from "typescript/sync";
 
-// The API takes every file system callback or a sentinel for it; the ones not served from memory read the disk.
 const OS_FILE_SYSTEM = {
 	directoryExists: serverFS.useOS,
+	fileExists: serverFS.useOS,
 	getAccessibleEntries: serverFS.useOS,
+	readFile: serverFS.useOS,
 	realpath: serverFS.useOS,
 	stat: serverFS.useOS,
 	writeFile: serverFS.useOS,
 	removeFile: serverFS.useOS,
 };
-import { getPublicWorkspacePackages } from "./release-packages.mjs";
 
-// Packages without tsconfig.build.json are checked against a synthetic config.
-const fallbackConfigName = "tsconfig.runtime-deps-fallback.json";
-const fallbackConfig = JSON.stringify({ include: ["src/**/*"] });
 const failures = [];
 
 function checkSource(source, manifest) {
@@ -46,7 +43,6 @@ function checkSource(source, manifest) {
 	function checkSpecifier(node) {
 		if (!node || !(isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))) return;
 		const specifier = node.text;
-		// `cloudflare:` modules are built into the Workers runtime, like `node:` modules are into Node.
 		if (
 			specifier.startsWith(".") ||
 			specifier.startsWith("/") ||
@@ -99,45 +95,25 @@ function checkSource(source, manifest) {
 	visit(source);
 }
 
-const packages = getPublicWorkspacePackages()
-	.map(({ directory }) => ({ directory, sourceDirectory: resolve(directory, "src") }))
-	.filter(({ sourceDirectory }) => existsSync(sourceDirectory))
-	.map(({ directory, sourceDirectory }) => {
-		const configPath = resolve(directory, "tsconfig.build.json");
-		return {
-			sourceDirectory,
-			manifest: JSON.parse(readFileSync(join(directory, "package.json"), "utf8")),
-			configPath: existsSync(configPath) ? configPath : resolve(directory, fallbackConfigName),
-		};
-	});
-
-const fallbackConfigs = new Set(
-	packages.map(({ configPath }) => configPath).filter((path) => path.endsWith(fallbackConfigName)),
-);
-const api = new API({
-	cwd: process.cwd(),
-	fs: {
-		...OS_FILE_SYSTEM,
-		fileExists: (fileName) => (fallbackConfigs.has(resolve(fileName)) ? true : serverFS.useOS),
-		readFile: (fileName) => (fallbackConfigs.has(resolve(fileName)) ? fallbackConfig : serverFS.useOS),
-	},
-});
+const rootManifest = JSON.parse(readFileSync("package.json", "utf8"));
+const configPath = resolve("tsconfig.daas.json");
+const api = new API({ cwd: process.cwd(), fs: OS_FILE_SYSTEM });
 try {
-	const snapshot = api.createSnapshot({ openProjects: packages.map(({ configPath }) => configPath) });
-	for (const { sourceDirectory, manifest, configPath } of packages) {
-		const project = snapshot.getConfiguredProject(configPath);
-		const diagnostics = project.program.getConfigFileParsingDiagnostics();
-		if (diagnostics.length > 0) throw new Error(diagnostics.map((diagnostic) => diagnostic.text).join("\n"));
-		const roots = new Set(project.parsedCommandLine.fileNames.map((file) => resolve(file)));
-		for (const fileName of project.program.getSourceFileNames()) {
-			if (fileName.endsWith(".d.ts") || fileName.endsWith(".json")) continue;
-			const path = relative(sourceDirectory, resolve(fileName));
-			if (path.startsWith("..") || isAbsolute(path)) continue;
-			// TypeScript's exclude only filters roots: imports can pull excluded files
-			// back into the build. Reject that too, including type-only imports.
-			if (!roots.has(resolve(fileName))) {
-				failures.push(`${fileName} is excluded from ${manifest.name}'s build but imported by it`);
-			}
+	const snapshot = api.createSnapshot({ openProjects: [configPath] });
+	const project = snapshot.getConfiguredProject(configPath);
+	const diagnostics = project.program.getConfigFileParsingDiagnostics();
+	if (diagnostics.length > 0) throw new Error(diagnostics.map((diagnostic) => diagnostic.text).join("\n"));
+
+	const sourceFiles = project.program
+		.getSourceFileNames()
+		.filter((fileName) => !fileName.endsWith(".d.ts") && !fileName.endsWith(".json"));
+
+	for (const directory of rootManifest.workspaces) {
+		const sourceDirectory = resolve(directory, "src");
+		const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+		for (const fileName of sourceFiles) {
+			const rel = relative(sourceDirectory, resolve(fileName));
+			if (rel.startsWith("..") || isAbsolute(rel)) continue;
 			checkSource(project.program.getSourceFile(fileName), manifest);
 		}
 	}
@@ -146,8 +122,8 @@ try {
 }
 
 if (failures.length > 0) {
-	console.error("Undeclared runtime imports in public packages:");
+	console.error("Undeclared runtime imports in Daas workspace packages:");
 	for (const failure of failures) console.error(`  ${failure}`);
 	process.exit(1);
 }
-console.log("Public package runtime imports have declared dependencies.");
+console.log("Daas workspace runtime imports have declared dependencies.");

@@ -129,7 +129,7 @@ function isPlainRuntimeMetadataCommand(parsed: Args): boolean {
 }
 
 async function runAuthLoginCommand(args: string[]): Promise<number> {
-	const cwd = process.cwd();
+	const cwd = process.env.PI_WORK_DIR || process.cwd();
 	const agentDir = getAgentDir();
 	const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
 	applyHttpProxySettings(settingsManager.getGlobalSettings().httpProxy);
@@ -637,7 +637,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 
 	let cwd: string;
 	try {
-		cwd = process.cwd();
+		cwd = process.env.PI_WORK_DIR || process.cwd();
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		console.error(

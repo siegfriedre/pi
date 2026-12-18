@@ -7,11 +7,22 @@
 			"@earendil-works/pi-agent-core/*": ["../agent/dist/*.d.ts"],
 			"@earendil-works/pi-ai": ["../ai/dist/index.d.ts"],
 			"@earendil-works/pi-ai/*": ["../ai/dist/*.d.ts", "../ai/dist/providers/*.d.ts"],
+			"@earendil-works/pi-codemode": ["../codemode/dist/index.d.ts"],
+			"@earendil-works/pi-codemode/*": ["../codemode/dist/*.d.ts"],
+			"@earendil-works/pi-mcp": ["../mcp/dist/index.d.ts"],
+			"@earendil-works/pi-mcp/*": ["../mcp/dist/*.d.ts"],
+			"@earendil-works/pi-schema": ["../schema/dist/index.d.ts"],
+			"@earendil-works/pi-schema/*": ["../schema/dist/*.d.ts"],
 			"@earendil-works/pi-tui": ["../tui/dist/index.d.ts"],
 			"@earendil-works/pi-tui/*": ["../tui/dist/*.d.ts", "../tui/dist/components/*.d.ts"]
 		},
 		"rootDir": "./src"
 	},
-	"include": ["src/**/*.ts", "src/**/*.d.ts"],
+	"include": [
+		"src/cli.ts",
+		"src/rpc-entry.ts",
+		"src/index.ts",
+		"src/**/*.d.ts"
+	],
 	"exclude": ["node_modules", "dist", "src/experimental"]
 }
