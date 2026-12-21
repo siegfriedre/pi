@@ -69,12 +69,14 @@ for (let i = 0; i < args.length; i++) {
 }
 
 const repoRoot = resolve(".");
-const lockPath = join(repoRoot, "package-lock.json");
+const primaryLockPath = join(repoRoot, "package-lock.json");
+const fallbackLockPath = join(repoRoot, "daas-lock.json");
+const lockPath = existsSync(primaryLockPath) ? primaryLockPath : fallbackLockPath;
 const tarballsRoot = resolve(repoRoot, tarballDir);
 const cdnTrimmed = cdnBase.replace(/\/+$/, "");
 
 if (!existsSync(lockPath)) {
-	console.error(`package-lock.json not found at ${lockPath}`);
+	console.error(`Lockfile not found (checked ${primaryLockPath} and ${fallbackLockPath})`);
 	process.exit(1);
 }
 
