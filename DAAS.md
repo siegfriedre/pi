@@ -26,7 +26,7 @@ $env:DEEPSEEK_API_KEY = "你的密钥"
 node scripts/install-from-tarballs.mjs --clean
 ```
 
-`start.ps1` 调用 `pi-test.ps1`，再通过 `node --import packages/coding-agent/src/experimental/source-resolver.ts` 运行 `packages/coding-agent/src/cli.ts`。启动器设置 `PI_PACKAGE_DIR` 并保留当前工作目录（亦可通过 `PI_WORK_DIR` 指定工作目录），支持任意路径启动。Linux/macOS 使用 `./pi-test.sh`。
+`start.ps1` 调用 `da-test.ps1`，再通过 `node --import packages/coding-agent/src/experimental/source-resolver.ts` 运行 `packages/coding-agent/src/cli.ts`。启动器自动校验 Node.js 版本（≥ 22.19.0）、设置 `PI_PACKAGE_DIR` 并保留当前工作目录（亦可通过 `PI_WORK_DIR` 指定工作目录），支持任意路径与任意仓库目录名（如 `daasagent`）启动。
 
 `--version`、`--help`、`--list-models` 可检查启动。模型列表只检查本地配置与凭据是否齐全，不验证密钥，也不请求模型接口。未设置环境变量时，模型不会出现在可用列表中。
 
