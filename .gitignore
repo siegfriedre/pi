@@ -62,3 +62,4 @@ apps/p4/test/timings.json
 .config/agent/mcp.log
 .config/agent/*.lock
 .config/agent/settings.json.*
+.offline-tarballs/

@@ -12,6 +12,20 @@ $env:DEEPSEEK_API_KEY = "你的密钥"
 .\start.ps1
 ```
 
+### 无法配置 npm registry 时：通过淘宝 CDN 离线安装（仅需访问 `cdn.npmmirror.com`）
+
+无需配置 npm 源、全程不调用 `npm`，自动按 `package-lock.json` 从淘宝 CDN 批量下载 58 个运行时 `.tgz`、校验 SHA-512 完整性并解包到 `node_modules`：
+
+```powershell
+# 一键从淘宝 CDN 下载并离线安装运行时依赖（支持断点续传）
+.\scripts\download-cdn-deps.ps1 -Install
+
+# 如需分开执行（例如仅打印 curl 命令、仅下载、或在其他机器解包）：
+.\scripts\download-cdn-deps.ps1 -PrintCommands
+.\scripts\download-cdn-deps.ps1
+node scripts/install-from-tarballs.mjs --clean
+```
+
 `start.ps1` 调用 `pi-test.ps1`，再通过 `node --import packages/coding-agent/src/experimental/source-resolver.ts` 运行 `packages/coding-agent/src/cli.ts`。启动器设置 `PI_PACKAGE_DIR` 并保留当前工作目录（亦可通过 `PI_WORK_DIR` 指定工作目录），支持任意路径启动。Linux/macOS 使用 `./pi-test.sh`。
 
 `--version`、`--help`、`--list-models` 可检查启动。模型列表只检查本地配置与凭据是否齐全，不验证密钥，也不请求模型接口。未设置环境变量时，模型不会出现在可用列表中。
@@ -62,6 +76,8 @@ $env:DEEPSEEK_API_KEY = "你的密钥"
 | `check-lockfile-commit.mjs` | 提交时检查是否意外修改依赖锁文件 |
 | `git-hooks.mjs` | 启用 `.husky` 钩子 |
 | `package-files.mjs` | 跨平台构建目录清理与资源复制 |
+| `download-cdn-deps.ps1` | 通过淘宝 CDN（`curl.exe`）批量下载 `.tgz` 并可选一键离线安装 |
+| `install-from-tarballs.mjs` | 校验 `.tgz` SHA-512 并离线解包到 `node_modules`（无需 npm registry） |
 
 ```powershell
 npm run check
